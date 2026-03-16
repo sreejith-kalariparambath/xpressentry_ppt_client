@@ -1,55 +1,40 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:provider/provider.dart';
-import 'package:xpressentry_ppt_client/ptt/ptt_provider.dart';
-import 'package:xpressentry_ppt_client/ptt/ptt_websocket_service.dart';
 
-class PttPage extends StatefulWidget {
+import 'ptt_provider.dart';
+
+/// PTT test screen — layout mirrors [PttPage].
+///
+/// [PttPage] owns the [PttProvider] lifetime via [ChangeNotifierProvider].
+/// [_PttBody] is a pure [StatelessWidget] that rebuilds automatically via
+/// `context.watch<PttProvider>()` — no [setState] calls required.
+class PttPage extends StatelessWidget {
   const PttPage({super.key});
 
   @override
-  _PttPageState createState() => _PttPageState();
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider<PttProvider>(
+      create: (_) => PttProvider(
+        wsUrl: 'ws://192.168.1.9:8081',
+        channelName: 'XPressEntry Channel',
+        deviceName: 'Handheld',
+      )..init(),
+      child: const _PttBody(),
+    );
+  }
 }
 
-class _PttPageState extends State<PttPage> {
-  _PttPageState() : super();
-
-  final RTCVideoRenderer _remoteRenderer = RTCVideoRenderer();
-
-  @override
-  void initState() {
-    super.initState();
-
-    _initRenderer();
-  }
-
-  Future<void> _initRenderer() async {
-    await _remoteRenderer.initialize();
-    debugPrint("Audio renderer initialized");
-    await Helper.setSpeakerphoneOn(true);
-  }
-
-  @override
-  void dispose() {
-    _remoteRenderer.dispose();
-    super.dispose();
-  }
+class _PttBody extends StatelessWidget {
+  const _PttBody();
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<PttProvider>();
 
-    // Attach remote media stream (if any) to a hidden renderer so audio plays.
-    final remoteStream = provider.remoteStream;
-    if (remoteStream != null && _remoteRenderer.srcObject != remoteStream) {
-      _remoteRenderer.srcObject = remoteStream;
-    }
-
-    final bool isConnected =
-        provider.connectionStatus == ConnectionStatus.connected;
-
-    final bool isBusy =
-        provider.activeSpeaker.isNotEmpty && !provider.isSpeaking;
+    final isConnected = provider.connectionStatus == "Connected";
+    final isSpeaking = provider.isSpeaking;
+    final isBusy = provider.isBusy;
+    final canSpeak = isConnected && !isBusy && !isSpeaking;
 
     return Scaffold(
       appBar: AppBar(
@@ -60,148 +45,135 @@ class _PttPageState extends State<PttPage> {
         title: const Text('Push To Talk'),
       ),
 
-      body: _buildBody(provider, isConnected, isBusy),
-    );
-  }
+      body: Column(
+        children: [
+          const SizedBox(height: 50),
 
-  Widget? _buildBody(PttProvider provider, bool isConnected, bool isBusy) {
-    final bool canSpeak = isConnected && !isBusy && !provider.isSpeaking;
-
-    return Column(
-      children: [
-        // Hidden view to keep remote audio track attached and playing.
-        // Offstage(
-        //   offstage: true,
-        //   child: SizedBox(
-        //     height: 1,
-        //     width: 1,
-        //     child: RTCVideoView(_remoteRenderer),
-        //   ),
-        // ),
-        SizedBox(height: 0, width: 0, child: RTCVideoView(_remoteRenderer)),
-
-        const SizedBox(height: 50),
-
-        /// Top Status Section
-        Column(
-          children: [
-            Text(
-              "${provider.channelName} • ${isConnected ? "Connected" : "Disconnected"}",
-              style: TextStyle(
-                fontSize: 14,
-                color: isConnected ? Colors.green : Colors.red,
+          // ── Status section ────────────────────────────────────────────────
+          Column(
+            children: [
+              Text(
+                "${provider.channelName} • ${isConnected ? 'Connected' : 'Disconnected'}",
+                style: TextStyle(
+                  fontSize: 14,
+                  color: isConnected ? Colors.green : Colors.red,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text(
-                  "Handheld-",
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  provider.myClientId ?? "----",
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              provider.isSpeaking
-                  ? "Speaking..."
-                  : isBusy
-                  ? "Channel Busy"
-                  : "Idle",
-              style: TextStyle(
-                fontSize: 16,
-                color: provider.isSpeaking
-                    ? Colors.blue
-                    : isBusy
-                    ? Colors.orange
-                    : Colors.grey,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text("Status: ", style: TextStyle(fontSize: 14)),
-                Icon(
-                  Icons.circle,
-                  size: 10,
-                  color: provider.isSpeaking
-                      ? Colors.green
-                      : isBusy
-                      ? Colors.yellow
-                      : Colors.grey,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  provider.isSpeaking
-                      ? "Speaking"
-                      : isBusy
-                      ? "Busy"
-                      : "Free",
-                  style: const TextStyle(fontSize: 14),
-                ),
-              ],
-            ),
-          ],
-        ),
 
-        const Spacer(),
+              const SizedBox(height: 8),
 
-        /// PTT Button
-        GestureDetector(
-          onLongPressStart: canSpeak ? (_) => provider.requestToSpeak() : null,
-          onLongPressEnd: (_) => provider.releaseSpeaker(),
-          child: Container(
-            height: 180,
-            width: 180,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: canSpeak
-                  ? LinearGradient(
-                      colors: provider.isSpeaking
-                          ? [Colors.blue.shade700, Colors.blue.shade400]
-                          : [Colors.blue.shade500, Colors.blue.shade300],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : const LinearGradient(
-                      colors: [Colors.grey, Colors.grey],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Handheld',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
                     ),
-              boxShadow: [
-                BoxShadow(
-                  color: canSpeak
-                      ? Colors.blue.withOpacity(0.4)
-                      : Colors.black12,
-                  blurRadius: 20,
-                  spreadRadius: 5,
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 6),
+
+              Text(
+                isSpeaking
+                    ? 'Speaking...'
+                    : isBusy
+                        ? '${provider.currentSpeakerName ?? "Someone"} is speaking'
+                        : 'Idle',
+                style: TextStyle(
+                  fontSize: 16,
+                  color: isSpeaking
+                      ? Colors.blue
+                      : isBusy
+                          ? Colors.orange
+                          : Colors.grey,
                 ),
-              ],
-            ),
-            child: const Center(
-              child: Icon(Icons.mic, size: 60, color: Colors.white),
+              ),
+
+              const SizedBox(height: 8),
+
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('Status: ', style: TextStyle(fontSize: 14)),
+                  Icon(
+                    Icons.circle,
+                    size: 10,
+                    color: isSpeaking
+                        ? Colors.green
+                        : isBusy
+                            ? Colors.yellow
+                            : Colors.grey,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    isSpeaking
+                        ? 'Speaking'
+                        : isBusy
+                            ? 'Busy'
+                            : 'Free',
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          const Spacer(),
+
+          // ── PTT button ────────────────────────────────────────────────────
+          GestureDetector(
+            onLongPressStart: canSpeak
+                ? (_) => context.read<PttProvider>().requestPTT()
+                : null,
+            onLongPressEnd: (_) => context.read<PttProvider>().releasePTT(),
+            child: Container(
+              height: 180,
+              width: 180,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: canSpeak
+                    ? LinearGradient(
+                        colors: isSpeaking
+                            ? [Colors.blue.shade700, Colors.blue.shade400]
+                            : [Colors.blue.shade500, Colors.blue.shade300],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : const LinearGradient(
+                        colors: [Colors.grey, Colors.grey],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                boxShadow: [
+                  BoxShadow(
+                    color: canSpeak
+                        ? Colors.blue.withOpacity(0.4)
+                        : Colors.black12,
+                    blurRadius: 20,
+                    spreadRadius: 5,
+                  ),
+                ],
+              ),
+              child: const Center(
+                child: Icon(Icons.mic, size: 60, color: Colors.white),
+              ),
             ),
           ),
-        ),
 
-        const SizedBox(height: 20),
+          const SizedBox(height: 20),
 
-        const Text(
-          "Hold to Talk",
-          style: TextStyle(fontSize: 16, color: Colors.black),
-        ),
+          const Text(
+            'Hold to Talk',
+            style: TextStyle(fontSize: 16, color: Colors.black),
+          ),
 
-        const Spacer(),
-      ],
+          const Spacer(),
+        ],
+      ),
     );
   }
 }

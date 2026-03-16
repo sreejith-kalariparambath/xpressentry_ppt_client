@@ -29,7 +29,7 @@ environment:
 # versions available, run `flutter pub outdated`.
 dependencies:
   flutter:
-    sdk: flutter
+    sdk: flutter  
 
   web_socket_channel: ^3.0.1
  # audioplayers: ^6.5.1

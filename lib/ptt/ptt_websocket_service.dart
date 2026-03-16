@@ -1,82 +1,79 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:xpressentry_ppt_client/ptt/ptt_message.dart';
 
-enum ConnectionStatus { connecting, connected, disconnected }
-
+/// Low-level WebSocket transport for the PTT test page.
+///
+/// Responsibilities:
+///   - Open and maintain a WebSocket connection.
+///   - Decode incoming JSON frames and push them to [messages].
+///   - Provide a [send] helper to write typed JSON frames.
+///   - Notify the caller via [onDisconnected] when the socket closes or
+///     errors so the owner can drive reconnection logic.
+///
+/// This class deliberately has NO reconnection logic; the owner ([PttMessageService])
+/// controls reconnection in the same way the original monolithic page did.
 class PttWebSocketService {
   final String url;
+
   WebSocketChannel? _channel;
+  bool _disposed = false;
 
-  final _messageController = StreamController<PttMessage>.broadcast();
-  final _statusController = StreamController<ConnectionStatus>.broadcast();
+  final _messageController =
+      StreamController<Map<String, dynamic>>.broadcast();
 
-  Stream<PttMessage> get messages => _messageController.stream;
-  Stream<ConnectionStatus> get status => _statusController.stream;
+  /// Decoded JSON payloads received from the server.
+  Stream<Map<String, dynamic>> get messages => _messageController.stream;
 
-  Timer? _reconnectTimer;
-  bool _manualClose = false;
+  /// Called whenever the underlying socket closes or errors out.
+  /// The owner should use this to update UI state and start a reconnect cycle.
+  Function()? onDisconnected;
 
   PttWebSocketService(this.url);
 
-  void connect() {
-    _statusController.add(ConnectionStatus.connecting);
-
+  /// Attempt to open a WebSocket connection to [url].
+  /// Any immediate exception (e.g. bad URI) is treated the same as a
+  /// connection failure and will invoke [onDisconnected].
+  Future<void> connect() async {
+    if (_disposed) return;
     try {
       _channel = WebSocketChannel.connect(Uri.parse(url));
-
-      _statusController.add(ConnectionStatus.connected);
-
       _channel!.stream.listen(
-        _onMessage,
-        onDone: _handleDisconnect,
-        onError: (_) => _handleDisconnect(),
+        _onRawMessage,
+        onDone: _onSocketClosed,
+        onError: (_) => _onSocketClosed(),
       );
     } catch (_) {
-      _scheduleReconnect();
+      _onSocketClosed();
     }
   }
 
-  void _onMessage(dynamic message) {
+  void _onRawMessage(dynamic raw) {
+    if (_disposed) return;
     try {
-      debugPrint("PTT WS raw message: $message");
-      final json = jsonDecode(message);
-      final pttMessage = PttMessage.fromJson(json);
-      debugPrint(
-          "PTT WS parsed message: type=${pttMessage.type}, channel=${pttMessage.channel}, clientId=${pttMessage.clientId}");
-      _messageController.add(pttMessage);
-    } catch (e) {
-      debugPrint("PTT WS parse error: $e for message: $message");
-    }
-  }
-  
-
-  void send(PttMessage message) {
-    if (_channel != null) {
-      _channel!.sink.add(jsonEncode(message.toJson()));
-    }
+      final data =
+          Map<String, dynamic>.from(jsonDecode(raw as String) as Map);
+      _messageController.add(data);
+    } catch (_) {}
   }
 
-  void _handleDisconnect() {
-    _statusController.add(ConnectionStatus.disconnected);
-    if (!_manualClose) {
-      _scheduleReconnect();
-    }
+  void _onSocketClosed() {
+    if (_disposed) return;
+    onDisconnected?.call();
   }
 
-  void _scheduleReconnect() {
-    _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 3), connect);
+  /// Send a JSON frame of the form `{"type": type, ...extra}`.
+  void send(String type, [Map<String, dynamic>? extra]) {
+    if (_channel == null) return;
+    final msg = <String, dynamic>{'type': type};
+    if (extra != null) msg.addAll(extra);
+    _channel!.sink.add(jsonEncode(msg));
   }
 
   void dispose() {
-    _manualClose = true;
-    _reconnectTimer?.cancel();
+    _disposed = true;
     _channel?.sink.close();
     _messageController.close();
-    _statusController.close();
   }
 }

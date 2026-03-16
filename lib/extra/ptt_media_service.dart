@@ -4,9 +4,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:mediasfu_mediasoup_client/mediasfu_mediasoup_client.dart';
-import 'package:mediasfu_mediasoup_client/src/rtp_parameters.dart'
-    show RtpEncodingParameters;
-import 'package:permission_handler/permission_handler.dart';
 
 class PttMediaService {
   final String serverUrl;
@@ -301,7 +298,9 @@ class PttMediaService {
         });
 
         // For recv we can acknowledge immediately
-        callback();
+        if (callback != null) {
+          callback();
+        }
       } catch (e) {
         errback(e);
       }
@@ -386,6 +385,10 @@ class PttMediaService {
       );
 
       _log('Remote audio consumer created');
+
+      // Resume consumer on server
+      _send('resume_consumer', {'consumerId': params['id']});
+      _log('Requested consumer resume');
     } finally {
       _pendingConsumers.remove(producerId);
     }
@@ -417,11 +420,7 @@ class PttMediaService {
     // });
 
     _micStream = await navigator.mediaDevices.getUserMedia({
-      'audio': {
-        'echoCancellation': false,
-        'noiseSuppression': false,
-        'autoGainControl': false,
-      },
+      'audio': true,
       'video': false,
     });
 
@@ -433,11 +432,11 @@ class PttMediaService {
     //   "channelCount": 1,
     //   "sampleRate": 48000,
 
-    _micTrack = _micStream!.getAudioTracks().first;
+    _micTrack ??= _micStream!.getAudioTracks().first;
     _micTrack!.enabled = true;
 
-    await Helper.setSpeakerphoneOn(true);
     await Helper.setMicrophoneMute(false, _micTrack!);
+    await Helper.setSpeakerphoneOn(true);
 
     _log("Mic stream: $_micStream");
     _log("Audio tracks: ${_micStream!.getAudioTracks().length}");
@@ -489,21 +488,20 @@ class PttMediaService {
     _log('Microphone audio sending');
   }
 
-
   Future<void> stopTalking() async {
-      if (!_isProducing) return;
+    if (!_isProducing) return;
 
-      try {
-        _micTrack?.stop();
-      } catch (_) {}
+    try {
+      _micTrack?.stop();
+    } catch (_) {}
 
-      _micTrack = null;
-      _micStream = null;
+    _micTrack = null;
+    _micStream = null;
 
-      _isProducing = false;
+    _isProducing = false;
 
-      _log('Microphone stopped');
-    }
+    _log('Microphone stopped');
+  }
 
   void handleNewProducer(String? producerId) {
     if (producerId != null) {
